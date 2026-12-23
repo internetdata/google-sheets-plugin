@@ -6,15 +6,25 @@ import vm from 'node:vm';
 /** The script loaded beside those services: its formulas, what was asked, and the cache. */
 export function sheet({ key, answer }) {
     const asked = [];
+    const reads = [];
     const cache = new Map();
+    const checked = (name) => {
+        if (name.length > 250) {
+            throw new Error('Argument too large: key');
+        }
+        return name;
+    };
     const context = vm.createContext({
-        PropertiesService: { getScriptProperties: () => ({ getProperty: (name) => (name === 'INTERNETDATA_API_KEY' ? key ?? null : null) }) },
+        PropertiesService: { getScriptProperties: () => ({ getProperty: (name) => {
+            reads.push(name);
+            return name === 'INTERNETDATA_API_KEY' ? (typeof key === 'function' ? key() : key) ?? null : null;
+        } }) },
         CacheService: {
             getScriptCache: () => ({
-                getAll: (names) => Object.fromEntries(names.filter((name) => cache.has(name)).map((name) => [name, cache.get(name)])),
+                getAll: (names) => Object.fromEntries(names.filter((name) => cache.has(checked(name))).map((name) => [name, cache.get(name)])),
                 putAll: (entries, seconds) => {
                     for (const [name, value] of Object.entries(entries)) {
-                        if (name.length > 250 || Buffer.byteLength(value) > 100 * 1024 || seconds > 21600) {
+                        if (checked(name) !== name || Buffer.byteLength(value) > 100 * 1024 || seconds > 21600) {
                             throw new Error(`Argument too large: ${name.slice(0, 40)}`);
                         }
                         cache.set(name, value);
@@ -40,6 +50,8 @@ export function sheet({ key, answer }) {
     // Arrays and errors of the script's own kind, so the tests can compare them.
     vm.runInContext(readFileSync(new URL('../Code.gs', import.meta.url), 'utf8'), context, { filename: 'Code.gs' });
     const call = (name) => (...args) => {
+        // Google starts the script anew for every formula.
+        vm.runInContext('internetdataKeyRead_ = undefined', context);
         try {
             return JSON.parse(JSON.stringify(context[name](...args)));
         } catch (err) {
@@ -48,7 +60,7 @@ export function sheet({ key, answer }) {
         }
     };
     return {
-        asked: asked, cache: cache, context: context,
+        asked: asked, reads: reads, cache: cache, context: context,
         ip: call('INTERNETDATA_IP'), ips: call('INTERNETDATA_IPS'), asn: call('INTERNETDATA_ASN'), domain: call('INTERNETDATA_DOMAIN'),
     };
 }

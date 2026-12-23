@@ -24,6 +24,10 @@ const INTERNETDATA_BATCH = 1000;
 const INTERNETDATA_TOGETHER = 50;
 // Google stops a formula after 30 seconds, and this leaves it time to answer with what it has.
 const INTERNETDATA_MS = 22000;
+// A kept answer older than this is asked for again where it lacks a field, since a plan can have changed meanwhile.
+const INTERNETDATA_FRESH_MS = 600000;
+// The most a cell holds is 50,000 letters.
+const INTERNETDATA_CELL = 45000;
 
 // Shorter names for the fields people ask for most. Any other is the API's own, as location.timezone.
 const INTERNETDATA_FIELDS = {
@@ -53,8 +57,8 @@ const INTERNETDATA_FIELDS = {
  */
 function INTERNETDATA_IP(ip, fields) {
     const asked = internetdataFields_(fields, 'country');
-    const answer = internetdataLookUp_([internetdataText_(ip, 'an IP address')], internetdataDeadline_())[0];
-    return internetdataRow_(answer, asked);
+    const answer = internetdataLookUp_([internetdataText_(ip, 'an IP address')], asked)[0];
+    return [internetdataRow_(answer, asked)];
 }
 
 /**
@@ -67,23 +71,27 @@ function INTERNETDATA_IP(ip, fields) {
  */
 function INTERNETDATA_IPS(ips, fields) {
     const asked = internetdataFields_(fields, 'country');
+    if (Array.isArray(ips) && ips.some((row) => row.length > 1)) {
+        throw new Error('Name one column of addresses, such as A2:A500');
+    }
     const cells = internetdataCells_(ips);
     const wanted = cells.filter((cell, i) => cell !== '' && cells.indexOf(cell) === i);
-    const answers = internetdataLookUp_(wanted, internetdataDeadline_());
+    const answers = internetdataLookUp_(wanted, asked);
+    const rows = answers.map((answer) => {
+        try {
+            return internetdataRow_(answer, asked);
+        } catch (err) {
+            return err;
+        }
+    });
     // Every one failing the same way, a wrong key say, is one mistake to show and not five hundred.
-    const same = (answer) => answer instanceof Error && answer.message === answers[0].message;
-    if (wanted.length > 1 && answers.every(same)) {
-        throw answers[0];
+    if (rows.length > 1 && rows.every((row) => internetdataIsError_(row) && row.message === rows[0].message)) {
+        throw rows[0];
     }
     return cells.map((cell) => {
-        const answer = cell === '' ? undefined : answers[wanted.indexOf(cell)];
-        if (answer === undefined) {
-            return asked.map(() => '');
-        }
+        const row = cell === '' ? asked.map(() => '') : rows[wanted.indexOf(cell)];
         // The rest of the column keeps its answers, and this row says what is wrong.
-        return answer instanceof Error
-            ? asked.map((field, i) => (i === 0 ? answer.message : ''))
-            : internetdataRow_(answer, asked)[0];
+        return internetdataIsError_(row) ? asked.map((field, i) => (i === 0 ? row.message : '')) : row;
     });
 }
 
@@ -101,7 +109,8 @@ function INTERNETDATA_ASN(asn, fields) {
     if (!/^\d+$/.test(number)) {
         throw new Error('"' + asn + '" is not an AS number like AS15169');
     }
-    return internetdataRow_(internetdataOne_('asn/' + number), internetdataFields_(fields, 'name', {}));
+    const asked = internetdataFields_(fields, 'name', {});
+    return [internetdataRow_(internetdataOne_('asn/' + number, asked), asked)];
 }
 
 /**
@@ -116,49 +125,81 @@ function INTERNETDATA_ASN(asn, fields) {
 function INTERNETDATA_DOMAIN(domain, fields) {
     const name = internetdataText_(domain, 'a domain').toLowerCase();
     const asked = internetdataFields_(fields, 'is_registered', {});
-    return internetdataRow_(internetdataOne_('domain/' + encodeURIComponent(name)), asked);
+    return [internetdataRow_(internetdataOne_('domain/' + encodeURIComponent(name), asked), asked)];
 }
 
 // ---- Fields. A function whose name ends in _ is this file's own, and Sheets offers it to no one.
 
+/** The fields asked for, as text with commas between or as the cells of a heading row, where a blank one is a gap. */
 function internetdataFields_(fields, otherwise, names) {
     const known = names || INTERNETDATA_FIELDS;
-    // One text, or the cells of a header row.
-    const written = internetdataCells_(fields).join(',').split(',')
-        .map((field) => field.trim().toLowerCase()).filter((field) => field !== '');
-    return (written.length > 0 ? written : [otherwise])
-        .map((field) => ({ name: field, path: (known[field] || field).split('.') }));
+    let written = internetdataCells_(fields);
+    if (!Array.isArray(fields)) {
+        written = written[0].split(',').map((field) => field.trim()).filter((field) => field !== '');
+    }
+    while (written.length > 0 && written[written.length - 1] === '') {
+        written.pop();
+    }
+    return (written.length > 0 ? written : [otherwise]).map((field) => {
+        const name = field.toLowerCase();
+        return { name: name, path: name === '' ? [] : (known[name] || name).split('.') };
+    });
 }
 
 function internetdataRow_(answer, fields) {
-    if (answer instanceof Error) {
+    if (internetdataIsError_(answer)) {
         throw answer;
     }
-    return [fields.map((field) => internetdataValue_(answer, field))];
+    return fields.map((field) => {
+        const value = internetdataValue_(answer, field);
+        if (value === undefined) {
+            // Never blank, which would read as "no": https://internetdata.io/pricing says what each plan answers.
+            throw new Error('No "' + field.name + '" in the answer: it is not a field of the API, or not one your plan '
+                + 'includes');
+        }
+        return internetdataCell_(value);
+    });
 }
 
+/** A field's value, and undefined where the answer has no such field. */
 function internetdataValue_(answer, field) {
+    if (field.path.length === 0) {
+        return '';
+    }
     let value = answer;
     for (let i = 0; i < field.path.length; i++) {
         const inside = value;
         value = inside === null || typeof inside !== 'object' ? undefined : inside[field.path[i]];
         if (value === undefined) {
             // An empty object is an answer: a VPN's provider where there is no VPN.
-            if (i > 0 && inside !== null && typeof inside === 'object' && Object.keys(inside).length === 0) {
-                return '';
-            }
-            // Never blank, which would read as "no": https://internetdata.io/pricing says what each plan answers.
-            throw new Error('No "' + field.name + '" in the answer: it is not a field of the API, or not one your plan '
-                + 'includes');
+            const empty = i > 0 && inside !== null && typeof inside === 'object' && Object.keys(inside).length === 0;
+            return empty ? '' : undefined;
         }
     }
+    return value;
+}
+
+function internetdataCell_(value) {
     if (value === null) {
         return '';
     }
-    if (Array.isArray(value)) {
-        return value.map((entry) => (typeof entry === 'object' ? JSON.stringify(entry) : entry)).join(', ');
+    if (typeof value !== 'object') {
+        return value;
     }
-    return typeof value === 'object' ? JSON.stringify(value) : value;
+    const entries = (Array.isArray(value) ? value : [value])
+        .map((entry) => (typeof entry === 'object' ? JSON.stringify(entry) : String(entry)));
+    let text = '';
+    for (let i = 0; i < entries.length; i++) {
+        if (text.length + entries[i].length > INTERNETDATA_CELL) {
+            return text + ' and ' + (entries.length - i) + ' more';
+        }
+        text += (i === 0 ? '' : ', ') + entries[i];
+    }
+    return text;
+}
+
+function internetdataIsError_(value) {
+    return value instanceof Error;
 }
 
 function internetdataText_(value, what) {
@@ -178,22 +219,28 @@ function internetdataCells_(range) {
 
 // ---- Lookups
 
-function internetdataDeadline_() {
-    return Date.now() + INTERNETDATA_MS;
-}
-
 /** The answers for addresses, each an object or an Error, in their order. */
-function internetdataLookUp_(ips, deadline) {
-    const answers = internetdataKept_(ips.map((ip) => 'ip/' + ip));
+function internetdataLookUp_(ips, fields) {
+    const deadline = Date.now() + INTERNETDATA_MS;
+    const answers = internetdataKept_(ips.map((ip) => 'ip/' + ip), fields);
+    ips.forEach((ip, i) => {
+        // The API answers for domains and networks too, which this formula is not for.
+        if (!/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:.]*:[0-9a-f:.]*(%.+)?)$/i.test(ip)) {
+            answers[i] = new Error('"' + ip.slice(0, 60) + '" is not an IP address');
+        }
+    });
     let missing = ips.map((ip, i) => i).filter((i) => answers[i] === undefined);
     if (missing.length > 1) {
         missing = internetdataBatches_(ips, missing, answers, deadline);
     }
+    let why = '';
     for (let at = 0; at < missing.length; at += INTERNETDATA_TOGETHER) {
         const some = missing.slice(at, at + INTERNETDATA_TOGETHER);
-        if (Date.now() > deadline) {
+        why = why || (Date.now() > deadline ? 'Google gives a formula 30 seconds' : '');
+        if (why !== '') {
             some.forEach((i) => {
-                answers[i] = new Error('Not looked up: Google gives a formula 30 seconds. Look up fewer in each');
+                answers[i] = new Error('Not looked up yet: ' + why + '. In a minute, cut the formula and paste it back '
+                    + 'to go on from here');
             });
             continue;
         }
@@ -202,6 +249,8 @@ function internetdataLookUp_(ips, deadline) {
             answers[i] = found[n];
         });
         internetdataKeep_(some.map((i) => 'ip/' + ips[i]), found);
+        // More of the same would only be refused too.
+        why = found.some((answer) => answer.later) ? 'too many lookups at once for your plan' : '';
     }
     return answers;
 }
@@ -214,7 +263,7 @@ function internetdataBatches_(ips, missing, answers, deadline) {
             return missing.slice(at);
         }
         const batch = internetdataFetch_([internetdataRequest_('batch', { ips: some.map((i) => ips[i]) })])[0];
-        if (batch instanceof Error) {
+        if (internetdataIsError_(batch)) {
             if (batch.status === 402) {
                 return missing.slice(at);
             }
@@ -236,8 +285,8 @@ function internetdataBatches_(ips, missing, answers, deadline) {
     return [];
 }
 
-function internetdataOne_(path) {
-    const kept = internetdataKept_([path])[0];
+function internetdataOne_(path, fields) {
+    const kept = internetdataKept_([path], fields)[0];
     if (kept !== undefined) {
         return kept;
     }
@@ -246,16 +295,26 @@ function internetdataOne_(path) {
     return answer;
 }
 
-function internetdataRequest_(path, body) {
-    const key = (PropertiesService.getScriptProperties().getProperty('INTERNETDATA_API_KEY') || '').trim();
-    if (key === '') {
+// Read once for each formula, since Google counts the times.
+let internetdataKeyRead_;
+
+function internetdataKey_() {
+    if (internetdataKeyRead_ === undefined) {
+        const property = PropertiesService.getScriptProperties().getProperty('INTERNETDATA_API_KEY');
+        internetdataKeyRead_ = (property || '').trim();
+    }
+    if (internetdataKeyRead_ === '') {
         throw new Error('No API key: in Extensions > Apps Script, open Project Settings and add the script property '
             + 'INTERNETDATA_API_KEY. A free key, with no card, is at https://app.internetdata.io');
     }
+    return internetdataKeyRead_;
+}
+
+function internetdataRequest_(path, body) {
     const request = {
         url: INTERNETDATA_API + '/' + path,
         headers: {
-            Authorization: 'Bearer ' + key,
+            Authorization: 'Bearer ' + internetdataKey_(),
             Accept: 'application/json',
             'User-Agent': 'internetdata-google-sheets/' + INTERNETDATA_VERSION,
         },
@@ -294,6 +353,7 @@ function internetdataFetch_(requests) {
             ? 'Your organization\'s InternetData quota is used up: https://internetdata.io/pricing'
             : (typeof answer.error === 'string' && answer.error) || 'The API answered ' + status);
         error.status = status;
+        error.later = status === 429 && later;
         return error;
     });
 }
@@ -301,23 +361,26 @@ function internetdataFetch_(requests) {
 // ---- Answers kept for every formula of this sheet, so filling a column down doesn't ask again. Google keeps the last
 // 900 or so for a script.
 
-const INTERNETDATA_KEPT_AS = 'internetdata/1/';
-
-function internetdataKept_(names) {
-    const kept = CacheService.getScriptCache().getAll(names.map((name) => INTERNETDATA_KEPT_AS + name));
+function internetdataKept_(names, fields) {
+    const kept = CacheService.getScriptCache().getAll(names.filter(internetdataFits_).map(internetdataKeptAs_));
     return names.map((name) => {
-        const text = kept[INTERNETDATA_KEPT_AS + name];
-        return text === undefined || text === null ? undefined : JSON.parse(text);
+        const text = kept[internetdataKeptAs_(name)];
+        if (text === undefined || text === null) {
+            return undefined;
+        }
+        const entry = JSON.parse(text);
+        const lacking = fields.some((field) => internetdataValue_(entry.answer, field) === undefined);
+        return lacking && Date.now() - entry.at > INTERNETDATA_FRESH_MS ? undefined : entry.answer;
     });
 }
 
 function internetdataKeep_(names, answers) {
     const entries = {};
     names.forEach((name, i) => {
-        const text = answers[i] instanceof Error ? '' : JSON.stringify(answers[i]);
-        // Google keeps no value over 100 KB, such as a large network's list of prefixes, and no name over 250 letters.
-        if (text !== '' && text.length < 90000 && name.length < 230) {
-            entries[INTERNETDATA_KEPT_AS + name] = text;
+        const text = internetdataIsError_(answers[i]) ? '' : JSON.stringify({ at: Date.now(), answer: answers[i] });
+        // Google keeps no value over 100 KB, such as a large network's list of prefixes.
+        if (text !== '' && text.length < 90000 && internetdataFits_(name)) {
+            entries[internetdataKeptAs_(name)] = text;
         }
     });
     if (Object.keys(entries).length > 0) {
@@ -327,4 +390,19 @@ function internetdataKeep_(names, answers) {
             // Only a lookup to make again.
         }
     }
+}
+
+// Google refuses a name of over 250 letters, and with it the whole call.
+function internetdataFits_(name) {
+    return name.length < 200;
+}
+
+// Apart for each key, since another's plan can answer less, and with no key in it.
+function internetdataKeptAs_(name) {
+    const key = internetdataKey_();
+    let hash = 5381;
+    for (let i = 0; i < key.length; i++) {
+        hash = (hash * 33 + key.charCodeAt(i)) % 4294967296;
+    }
+    return 'internetdata/2/' + hash.toString(36) + '/' + name;
 }

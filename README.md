@@ -30,9 +30,9 @@ Google asks for no permission along the way: a formula can reach the API without
 | `=INTERNETDATA_ASN(asn, fields)` | An AS number, such as `AS15169`. Its name, if you name no fields |
 | `=INTERNETDATA_DOMAIN(domain, fields)` | A domain. Whether it's registered, if you name no fields |
 
-`fields` is a list in one text, such as `"country, asn, as_name"`, or a range of headings, such as `B1:D1`. Each field fills a cell to the right, which has to be empty.
+`fields` is a list in one text, such as `"country, asn, as_name"`, or a range of headings, such as `B1:D1`. Each field fills a cell to the right, which has to be empty. A blank heading keeps its column blank.
 
-For more than a few addresses use `INTERNETDATA_IPS`, and not a formula in each row. Google starts the script anew for every formula, so a column of a thousand is slow and can hit its limits. One formula over the column is a single batch on a paid plan, and on a free key fifty lookups at a time. Google stops any formula after 30 seconds, so split a column of more than a few thousand.
+For more than a few addresses use `INTERNETDATA_IPS`, and not a formula in each row. Google starts the script anew for every formula, so a column of a thousand is slow and can hit its limits. One formula over the column is a batch for every thousand addresses on a paid plan, and on a free key fifty lookups at a time, up to your plan's rate limit. The rows it didn't get to say so. Wait a minute, cut the formula and paste it back, and it goes on from there.
 
 ## Fields
 
@@ -46,13 +46,13 @@ For an address:
 | `is_tor`, `is_relay`, `is_anycast` | `FALSE` | a free key |
 | `city` | `Amsterdam` | a paid plan |
 | `as_type` | `hosting` | a paid plan |
-| `company`, `company_domain`, `company_type` | `31173 Services Netherlands` | a paid plan |
 | `is_vpn`, `vpn_provider`, `is_hosting` | `TRUE` | a paid plan |
-| `is_resproxy`, `is_mobproxy`, `is_dcproxy`, `is_ispproxy`, `is_pubproxy` | `FALSE` | a paid plan |
+| `is_resproxy`, `is_mobproxy`, `is_dcproxy`, `is_ispproxy`, `is_pubproxy` | `FALSE` | a paid plan that includes it |
+| `company`, `company_domain`, `company_type` | `31173 Services Netherlands` | a paid plan that includes it |
 
 Every other field of [the API's answer](https://docs.internetdata.io/api) works too, by its path, such as `location.currency_code` or `vpn.last_seen`. For an AS and a domain, name the API's own fields, such as `"name, country"` or `"is_registered, has_mx"`.
 
-A field your plan leaves out is an error that says so, never a blank or `FALSE`. A blank is an answer: the VPN provider of an address that is no VPN. A [paid plan](https://internetdata.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=google-sheets-plugin), at the volume you need, answers every field.
+A field your plan leaves out is an error that says so, never a blank or `FALSE`. A blank is an answer: the VPN provider of an address that is no VPN. The [pricing page](https://internetdata.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=google-sheets-plugin) says which plan answers what, at the volume you need.
 
 ## Costs
 

@@ -50,7 +50,7 @@ For an address:
 | `is_resproxy`, `is_mobproxy`, `is_dcproxy`, `is_ispproxy`, `is_pubproxy` | `FALSE` | a paid plan that includes it |
 | `company`, `company_domain`, `company_type` | `31173 Services Netherlands` | a paid plan that includes it |
 
-Every other field of [the API's answer](https://docs.internetdata.io/api) works too, by its path, such as `location.currency_code` or `vpn.last_seen`. For an AS and a domain, name the API's own fields, such as `"name, country"` or `"is_registered, has_mx"`.
+Every other field of [the API's answer](https://docs.internetdata.io/api?utm_source=readme&utm_medium=referral&utm_campaign=google-sheets-plugin) works too, by its path, such as `location.currency_code` or `vpn.last_seen`. For an AS and a domain, name the API's own fields, such as `"name, country"` or `"is_registered, has_mx"`.
 
 A field your plan leaves out is an error that says so, never a blank or `FALSE`. A blank is an answer: the VPN provider of an address that is no VPN. The [pricing page](https://internetdata.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=google-sheets-plugin) says which plan answers what, at the volume you need.
 

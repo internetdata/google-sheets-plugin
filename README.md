@@ -15,7 +15,7 @@ One formula like that fills the whole table.
 ## Getting Started
 
 1. Create a free API key, with no card, in the [InternetData console](https://app.internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=google-sheets-plugin).
-2. In your sheet, open **Extensions** > **Apps Script**. Replace what's in `Code.gs` with [this repository's `Code.gs`](https://raw.githubusercontent.com/internetdata/google-sheets-plugin/main/Code.gs), and save.
+2. [Make a copy of our sheet](https://docs.google.com/spreadsheets/d/1H0XprA63lE7fHS0fb0XSqEApp_afVm3y9CH1C8BA2tg/copy), which has the formulas in it, and open **Extensions** > **Apps Script**. For a sheet you already have, open the same there, replace what's in `Code.gs` with [this repository's `Code.gs`](https://raw.githubusercontent.com/internetdata/google-sheets-plugin/main/Code.gs), and save.
 3. Open **Project Settings**, the gear on the left. Under **Script Properties**, add one named `INTERNETDATA_API_KEY` with your key as its value, and save.
 4. Back in the sheet, type `=INTERNETDATA_IP("8.8.8.8")` in a cell.
 
